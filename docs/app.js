@@ -476,7 +476,7 @@ function start() {
 
 addEventListener('hashchange', route);
 document.addEventListener('visibilitychange', refreshMain);
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {}); // 不支援離線時照常使用
 
 const key = await loadKey();
 if (!key) lockScreen();

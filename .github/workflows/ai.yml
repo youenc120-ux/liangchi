@@ -18,8 +18,8 @@ jobs:
       FORCE: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
       AI_MODEL: hf.co/unsloth/Qwen3.5-9B-GGUF:Q4_K_M
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
       - name: 今天是否已判讀過
@@ -32,9 +32,14 @@ jobs:
       - name: 準備模型
         if: steps.check.outputs.go == '1'
         run: |
-          curl -fsSL https://ollama.com/install.sh | OLLAMA_VERSION=0.40.26 sh
-          sleep 3
-          ollama pull "$AI_MODEL" 2> /dev/null
+          # 下載偶爾會中斷，最多試四次
+          for i in 1 2 3 4; do
+            command -v ollama > /dev/null || curl -fsSL https://ollama.com/install.sh | OLLAMA_VERSION=0.40.26 sh || true
+            sleep $((i * 5))
+            if ollama pull "$AI_MODEL" 2> pull.log; then exit 0; fi
+            echo "第 $i 次沒有成功"; tail -c 300 pull.log
+          done
+          exit 1
       - name: 判讀並發布
         if: steps.check.outputs.go == '1'
         run: |
