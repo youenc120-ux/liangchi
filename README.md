@@ -1,0 +1,36 @@
+# 量尺
+
+台股相對強弱排名。每天自動更新，手機打開就能看，不需要自己的電腦或伺服器。
+
+## 怎麼運作
+
+| 部分 | 在哪裡 | 做什麼 |
+| --- | --- | --- |
+| 收盤更新 | GitHub Actions，平日 16:47、18:17、21:07 | 抓證交所、櫃買中心、公開資訊觀測站的公開資料，計算排名，加密後放到 `data` 分支 |
+| 盤中報價 | GitHub Actions，平日 09:00–13:50 約每 10 分鐘 | 抓即時報價，加密後放到 `live` 分支 |
+| 網頁 | GitHub Pages（`docs/`） | 下載加密檔，在手機上解密顯示；離線時顯示最後一次的資料 |
+| 秒級報價（選用） | Cloudflare Worker（`relay-worker.js`） | 盤中每 5 秒轉接目前畫面上的股票 |
+
+資料以 AES-256-GCM 加密，金鑰由密碼經 PBKDF2 產生，沒有密碼只看得到登入畫面。持股與觀察清單只存在使用者的手機瀏覽器，不會上傳。
+
+## 設定
+
+1. 儲存庫 Settings → Secrets and variables → Actions，新增 `SITE_PASSWORD`（至少 10 個字）。
+2. Settings → Pages，Source 選 Deploy from a branch，`main` 分支的 `/docs`。
+3. Actions → 收盤更新 → Run workflow。第一次要抓一年的資料，約 30 分鐘。
+
+更換密碼：改掉 `SITE_PASSWORD`，刪除 `data` 與 `live` 分支，再執行一次收盤更新。
+
+## 檔案
+
+| 檔案 | 用途 |
+| --- | --- |
+| `lib/sources.js`、`lib/revenue.js` | 抓資料 |
+| `lib/state.js` | 接續上次抓過的資料 |
+| `lib/factors.js`、`model.json` | 排名用的項目與權重 |
+| `lib/compute.js` | 排名、個股細節、每月名單 |
+| `lib/vault.js`、`docs/vault.js` | 加密與解密 |
+| `record/` | 每月定案的名單（加密），以提交時間證明沒有事後修改 |
+| `validation.json` | 回測結果 |
+
+僅供個人研究，不構成投資建議。
