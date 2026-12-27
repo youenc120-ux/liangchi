@@ -400,6 +400,7 @@ async function showProof() {
     ${done.length ? table(['名單', '平均', '全體平均', '贏過平均的檔數'], done.slice().reverse().map((p) => [`${p.day.slice(0, 4)}/${p.day.slice(4, 6)}`, pct(p.ret), pct(p.base), `${p.beat}%`])) : `<p class="note">還沒有正式名單。第一份會在 ${nextLock()}定案，之後每個月累積一筆，不能事後修改。</p>`}
     ${v ? `<h2>歷史回測</h2><p>${esc(v.summary)}</p>${table(['期間', '名單', '全體平均', '大盤'], v.segments.map((s) => [s.k, pct(s.net, 1), pct(s.base, 1), pct(s.idx, 1)]))}
     ${table(['', '新排名', '舊評分'], v.compare)}
+    ${v.limits ? `<p><b>它的限制</b>　${esc(v.limits)}</p>` : ''}
     <p class="note">${esc(v.method)}</p>` : ''}
     <div id="aip"></div>
     <h2>排名怎麼來</h2>
