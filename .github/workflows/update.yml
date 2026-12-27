@@ -6,6 +6,9 @@ on:
     - cron: '17 10 * * 1-5'
     - cron: '7 13 * * 1-5'
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['lib/**', 'scripts/update.js', 'model.json', 'validation.json']
 permissions:
   contents: write
 concurrency:

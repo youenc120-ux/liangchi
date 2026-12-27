@@ -6,7 +6,7 @@ const repo = location.pathname.split('/')[1];
 const root = m ? `https://raw.githubusercontent.com/${m[1]}/${repo}` : null;
 const url = (branch, file) => (root ? `${root}/${branch}/${file}` : `dev/${file}`);
 
-export const D = { key: null, main: null, live: null, by: new Map(), ranked: [] };
+export const D = { key: null, main: null, live: null, ai: null, by: new Map(), ranked: [] };
 const buckets = new Map();
 
 async function get(branch, file) {
@@ -19,6 +19,7 @@ export async function loadMain(key) {
   const main = await open(key, await get('data', 'main.bin'));
   D.key = key;
   D.main = main;
+  aiWait = null;
   D.by.clear();
   buckets.clear();
   for (const s of main.stocks) {
@@ -80,6 +81,12 @@ export async function loadQuotes(codes) {
   } catch {
     return false;
   }
+}
+
+// AI 判讀是另外排程產生的，沒有也不影響其他功能
+let aiWait = null;
+export function loadAI() {
+  return (aiWait ||= get('ai', 'ai.bin').then((x) => open(D.key, x)).then((v) => (D.ai = v)).catch(() => { aiWait = null; return null; }));
 }
 
 const bucketOf = (code) => [...code].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % D.main.buckets;

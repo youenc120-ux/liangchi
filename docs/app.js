@@ -1,5 +1,5 @@
 import { deriveKey, loadKey, saveKey, dropKey } from './vault.js';
-import { D, loadMain, loadLive, loadQuotes, hasRelay, detail, marketOpen, exitLevel, mine } from './data.js';
+import { D, loadMain, loadLive, loadQuotes, loadAI, hasRelay, detail, marketOpen, exitLevel, mine } from './data.js';
 import { Field } from './field.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -368,18 +368,28 @@ async function showStock(code) {
   const t = d.inst.reduce((a, r) => a + r[1], 0);
   $('#more').innerHTML = `
     <p class="lead">${say}</p>
+    <div id="ai"></div>
     ${z ? `<h2>和全市場比</h2><p class="note">越靠右代表贏過越多股票。</p><dl class="pos">${z.map(([k, v]) => `<div><dt>${names[k]}</dt><dd><span class="tr"><i style="left:${v}%"></i></span><b>${d.x[k] === null ? '無資料' : RAW[k](d.x[k])}</b></dd></div>`).join('')}</dl>` : ''}
     ${yo.some((v) => v !== null) ? `<h2>月營收，和去年同月比</h2>${bars(yo, `近 ${yo.length} 個月營收年增率`)}<p class="note">${+D.main.months.at(-1).slice(4)} 月 ${pct(yo.at(-1), 1)}。左邊最早，右邊最新；紅色是成長，綠色是衰退。</p>` : ''}
     ${d.inst.some((r) => r[0] || r[1]) ? `<h2>法人買賣超，近 20 個交易日</h2>${bars(d.inst.map((r) => r[0]), '外資每日買賣超')}<p class="note">外資合計 ${num(f, 0)} 張</p>${bars(d.inst.map((r) => r[1]), '投信每日買賣超')}<p class="note">投信合計 ${num(t, 0)} 張</p>` : ''}
     <h2>其他數字</h2>
     <dl class="kv">${[['本益比', d.pe === null ? '—' : num(d.pe, 1)], ['殖利率', d.dy === null ? '—' : `${num(d.dy, 1)}%`], ['股價淨值比', num(d.pb, 2)], [d.epsQ ? `EPS（${d.epsQ}累計）` : 'EPS', num(d.eps, 2)], ['20 日均量', `${num(x.lots, 0)} 張`], ['一天平均波動', d.atr ? pct((d.atr / x.close) * 100, 1).replace('+', '±') : '—'], ['如果今天買，出場價', e ? px(e.price) : '—']].map(([a, b]) => `<div><dt>${a}</dt><dd>${b}</dd></div>`).join('')}</dl>
     <p><a class="act" href="https://news.google.com/search?q=${encodeURIComponent(`${x.name} ${x.code}`)}&hl=zh-TW&gl=TW" target="_blank" rel="noopener noreferrer">看最近的新聞</a></p>`;
+  const a = (await loadAI())?.items[code];
+  const box = $('#ai');
+  if (!a || !box || location.hash !== `#/s/${code}`) return;
+  const tone = { 正面: 'up', 負面: 'down' }[a.view] || '';
+  box.innerHTML = `<h2>AI 讀最近的新聞</h2>
+    <p><b class="${tone}">${a.view === '中性' ? '中性' : `偏${a.view}`}</b>　${esc(a.point)}</p>
+    ${a.risk ? `<p>留意：${esc(a.risk)}</p>` : ''}
+    ${a.news.length ? `<ul class="src">${a.news.map((n) => `<li><a href="${esc(n.l)}" target="_blank" rel="noopener noreferrer">${esc(n.t)}</a> <small>${esc(n.s)}</small></li>`).join('')}</ul>` : ''}
+    <p class="note">${md(a.day)}依 ${a.n} 則標題與公告判讀，只看標題、可能看錯，不影響排名。</p>`;
 }
 const priceOf = (x) => { const p = $('#pr'); if (p) p.innerHTML = `${px(x.price)}<b class="${dir(x.pct)}">${pct(x.pct)}</b><small>${stamp()}</small>`; };
 
 /* ---------- 成績 ---------- */
 
-function showProof() {
+async function showProof() {
   view.className = 'page';
   const v = D.main.validation;
   const done = D.main.picks.filter((p) => p.ret !== null && p.ret !== undefined);
@@ -391,10 +401,16 @@ function showProof() {
     ${v ? `<h2>歷史回測</h2><p>${esc(v.summary)}</p>${table(['期間', '名單', '全體平均', '大盤'], v.segments.map((s) => [s.k, pct(s.net, 1), pct(s.base, 1), pct(s.idx, 1)]))}
     ${table(['', '新排名', '舊評分'], v.compare)}
     <p class="note">${esc(v.method)}</p>` : ''}
+    <div id="aip"></div>
     <h2>排名怎麼來</h2>
     <p>每檔股票在下面每一項都和全市場比，換算成贏過多少股票，再合起來排序：${D.main.factors.map((f) => f[1]).join('、')}。</p>
     <p class="note">只用公開資料，僅供個人研究。排名靠前代表「目前條件比別人好」，不代表一定會漲，也不是買賣建議。</p>
     <p class="note">資料到 ${ymd(D.main.days.at(-1))}，法人到 ${D.main.instDay ? md(D.main.instDay) : '—'}，營收到 ${D.main.months.at(-1).slice(0, 4)} 年 ${+D.main.months.at(-1).slice(4)} 月。網頁更新於 ${new Date(D.main.at).toLocaleString('zh-TW', { dateStyle: 'medium', timeStyle: 'short' })}。</p>`;
+  const ai = await loadAI();
+  const box = $('#aip');
+  if (!ai || !box) return;
+  const ready = ai.score.filter((s) => s.rows.some((r) => r.n));
+  box.innerHTML = `<h2>AI 判讀</h2><p>雲端的開源模型（${esc(ai.model)}）每天讀名單與熱門股的新聞標題。已記錄 ${ai.log.length} 天，之後對照實際漲跌。</p>${ready.map((s) => table([`之後 ${s.h} 個交易日`, '筆數', '比全體平均', '贏過平均'], s.rows.map((r) => [r.v, num(r.n, 0), pct(r.ex), r.win === null ? '—' : `${r.win}%`]))).join('') || '<p class="note">要再過 5 個交易日才有第一批結果。在那之前，不知道它準不準。</p>'}`;
 }
 
 /* ---------- 路由與更新 ---------- */
