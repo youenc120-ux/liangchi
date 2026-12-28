@@ -6,8 +6,8 @@
 
 | 部分 | 在哪裡 | 做什麼 |
 | --- | --- | --- |
-| 收盤更新 | GitHub Actions，平日 16:47、18:17、21:07 | 抓證交所、櫃買中心、公開資訊觀測站的公開資料，計算排名，加密後放到 `data` 分支 |
-| 盤中報價 | GitHub Actions，平日 09:00–13:50 約每 10 分鐘 | 抓即時報價，加密後放到 `live` 分支 |
+| 收盤更新 | GitHub Actions（`clock.yml`），平日密集喚醒，行情與法人公布後補齊 | 抓證交所、櫃買中心、公開資訊觀測站的公開資料，計算排名，加密後放到 `data` 分支 |
+| 盤中報價 | 同一個排程，盤中被喚醒後每 4 分鐘更新到收盤 | 抓即時報價，加密後放到 `live` 分支 |
 | AI 讀新聞 | GitHub Actions，收盤更新完成後 | 用開源模型（Qwen 3.5 9B，直接在雲端機器上跑，不需金鑰）判讀名單與熱門股的新聞標題，放到 `ai` 分支。不影響排名 |
 | 網頁 | GitHub Pages（`docs/`） | 下載加密檔，在手機上解密顯示；離線時顯示最後一次的資料 |
 | 秒級報價（選用） | Cloudflare Worker（`relay-worker.js`） | 盤中每 5 秒轉接目前畫面上的股票 |
@@ -18,9 +18,9 @@
 
 1. 儲存庫 Settings → Secrets and variables → Actions，新增 `SITE_PASSWORD`（至少 10 個字）。
 2. Settings → Pages，Source 選 Deploy from a branch，`main` 分支的 `/docs`。
-3. Actions → 收盤更新 → Run workflow。第一次要抓一年的資料，約 30 分鐘。
+3. Actions → 時鐘 → Run workflow。第一次要抓一年的資料，約 30 分鐘。
 
-更換密碼：改掉 `SITE_PASSWORD`，刪除 `data` 與 `live` 分支，再執行一次收盤更新。
+更換密碼：改掉 `SITE_PASSWORD`，刪除 `data` 與 `live` 分支，再執行一次「時鐘」。
 
 ## 檔案
 

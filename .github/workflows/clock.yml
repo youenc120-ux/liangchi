@@ -1,0 +1,72 @@
+name: 時鐘
+# GitHub 的排程會晚到甚至漏掉，所以排得很密，每次醒來由 tick.js 判斷要補什麼，沒事就結束
+on:
+  schedule:
+    - cron: '7,22,37,52 0-15 * * 1-5' # 台灣時間平日 08:07–23:52
+    - cron: '41 1,5,9 * * 6,0' # 週末補漏
+  workflow_dispatch:
+    inputs:
+      update:
+        description: 不論時間都重新計算
+        default: ''
+  push:
+    branches: [main]
+    paths: ['lib/**', 'scripts/update.js', 'scripts/tick.js', 'model.json', 'validation.json', '.github/workflows/clock.yml']
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: clock
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    env:
+      SITE_PASSWORD: ${{ secrets.SITE_PASSWORD }}
+      FORCE_UPDATE: ${{ github.event_name == 'push' && '1' || inputs.update }}
+      REMOTE: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: 判斷該做什麼
+        id: tick
+        run: |
+          git config --global user.name liangchi-bot
+          git config --global user.email liangchi-bot@users.noreply.github.com
+          mkdir -p prev
+          if git fetch --depth 1 origin data; then git archive FETCH_HEAD | tar -x -C prev; fi
+          node scripts/tick.js prev | tee -a "$GITHUB_OUTPUT"
+      - name: 抓資料並計算
+        if: steps.tick.outputs.mode == 'update' || steps.tick.outputs.mode == 'both'
+        run: |
+          code=0
+          timeout 5400 node scripts/update.js prev || code=$?
+          # 中途失敗也保存已抓到的部分，下次接著抓
+          if [ -f out/state.bin ]; then
+            mkdir pub && cp prev/*.bin pub/ 2>/dev/null || true
+            cp out/*.bin pub/ && cp out/*.bin prev/
+            (cd pub && git init -q -b data && git add . && git commit -qm data && git push -qf "$REMOTE" data)
+          fi
+          exit $code
+      - name: 保存定案名單並啟動 AI
+        if: steps.tick.outputs.mode == 'update' || steps.tick.outputs.mode == 'both'
+        run: |
+          gh workflow run ai.yml || echo "AI 沒有啟動，下次更新再試"
+          if [ -d record ]; then
+            git add record
+            if ! git diff --cached --quiet; then git commit -qm "名單定案" && git pull -q --rebase && git push -q; fi
+          fi
+      - name: 盤中報價，直到收盤
+        if: always() && (steps.tick.outputs.mode == 'live' || steps.tick.outputs.mode == 'both')
+        run: |
+          # 只要被叫醒一次，就每 4 分鐘更新到收盤，不再依賴排程準時
+          while [ "$(TZ=Asia/Taipei date +%H%M)" -lt 1342 ]; do
+            rm -rf out
+            if node scripts/live.js prev && [ -f out/live.bin ]; then
+              (cd out && git init -q -b live && git add live.bin && git commit -qm live && git push -qf "$REMOTE" live) || true
+            fi
+            sleep 240
+          done

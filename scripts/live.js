@@ -11,7 +11,7 @@ const GROUP = 100;
 
 async function main() {
   const now = taipei();
-  if (!process.env.FORCE && (now.hour < 9 || now.hour > 14.2)) return console.log('非盤中，略過');
+  if (!process.env.FORCE && (now.hour < 9 || now.hour > 13.8)) return console.log('非盤中，略過');
   const key = vault.keyFrom(process.env.SITE_PASSWORD);
   const page = vault.open(key, fs.readFileSync(path.join(process.argv[2] || 'prev', 'main.bin')));
   const market = new Map(page.stocks.map((s) => [s[0], s[2] ? 'otc' : 'tse']));
