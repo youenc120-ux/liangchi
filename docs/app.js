@@ -1,5 +1,5 @@
 import { deriveKey, loadKey, saveKey, dropKey } from './vault.js';
-import { D, loadMain, loadLive, loadQuotes, loadAI, hasRelay, detail, marketOpen, exitLevel, mine } from './data.js';
+import { D, loadMain, loadLive, loadQuotes, loadAI, detail, marketOpen, needToday, exitLevel, mine } from './data.js';
 import { Field } from './field.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -61,7 +61,7 @@ function lockScreen(message = '') {
 
 /* ---------- 全市場 ---------- */
 
-const stamp = () => (D.isLive ? `盤中 ${D.quoteTime || D.live?.time?.slice(0, 5) || ''}` : `${md(D.main.days.at(-1))}收盤`);
+const stamp = () => (D.isLive && marketOpen() ? `盤中 ${D.quoteTime}` : `${md(D.isLive ? D.liveDay : D.main.days.at(-1))}收盤`);
 
 function indexLine() {
   const up = D.ranked.filter((x) => x.pct > 0).length;
@@ -162,12 +162,13 @@ function scale(e, h, now) {
     ${pts.map(([t, v, c]) => `<i class="${c}" style="left:${at(v)}%"></i>`).join('')}</div>`;
 }
 
-async function showMine() {
+async function showMine(quiet) {
+  const before = quiet && $('#hold')?.innerHTML; // 盤中更新時先留著舊內容，算好再換，避免閃動
   view.className = 'page';
   const hs = mine.holdings;
   const ws = mine.watch.map((c) => D.by.get(c)).filter(Boolean);
   view.innerHTML = `<h1>我的</h1>
-    <div id="hold">${hs.length ? '<p class="lead">計算中…</p>' : '<p class="lead">記下你買的股票，每天會幫你算出跌破哪個價位該考慮出場。資料只存在這支手機。</p>'}</div>
+    <div id="hold">${before || (hs.length ? '<p class="lead">計算中…</p>' : '<p class="lead">記下你買的股票，每天會幫你算出跌破哪個價位該考慮出場。資料只存在這支手機。</p>')}</div>
     <p><a class="act" href="#/add">記一筆持股</a></p>
     <h2>觀察<small>${ws.length ? `${ws.length} 檔` : ''}</small></h2>
     ${ws.length ? `<ol class="rows">${ws.map((x) => row(x, priceCell(x))).join('')}</ol>` : '<p class="note">打開任何一檔股票，按「加入觀察」就會出現在這裡。</p>'}
@@ -421,7 +422,7 @@ function route() {
   leave?.();
   leave = null;
   const [, page = '', arg] = location.hash.split('/');
-  const go = { '': showField, list: showList, mine: showMine, proof: showProof, find: showFind, add: () => showAdd(arg), s: () => showStock(arg) }[page] || showField;
+  const go = { '': showField, list: showList, mine: () => showMine(), proof: showProof, find: showFind, add: () => showAdd(arg), s: () => showStock(arg) }[page] || showField;
   const tab = { '': 'field', find: 'field', s: null, add: 'mine' }[page] ?? page;
   for (const a of tabs.children) a.toggleAttribute('aria-current', a.dataset.tab === tab);
   document.documentElement.classList.toggle('fixed', go === showField);
@@ -430,14 +431,17 @@ function route() {
 }
 
 // 盤中只更新數字，不重畫整頁，免得手指正在滑的時候跳掉
-function repaint() {
+function repaint(all) {
   const [, page = '', arg] = location.hash.split('/');
   if (page === '' && field) {
     $('#ix').innerHTML = indexLine();
-    field.draw();
+    // 整個市場都更新時，依漲跌或產業排列的順序也會變；手指正在滑就先不動
+    if (all && sort !== 'rank' && !field.held) field.set(ordered(), focused);
+    else field.draw();
     field.emit(true);
   } else if (page === 's') priceOf(D.by.get(arg));
   else if (page === 'list') { const y = scrollY; showList(); scrollTo(0, y); }
+  else if (page === 'mine' && !arg) { const y = scrollY; showMine(true).then(() => scrollTo(0, y)); }
 }
 
 function onScreen() {
@@ -449,22 +453,37 @@ function onScreen() {
   return [];
 }
 
+// 盤中：畫面上的股票每 5 秒、整個市場每 30 秒更新。收盤後只在今天的資料還沒到時補一次收盤價
+const SCREEN_MS = 5000;
+const MARKET_MS = 30000;
+let sweepAt = 0;
 let liveAt = 0;
 async function beat() {
   if (!document.hidden && D.main) {
     const open = marketOpen();
-    if (Date.now() - liveAt > (open ? 60000 : 600000)) {
-      liveAt = Date.now();
-      if (await loadLive()) repaint();
+    const gap = Date.now() - sweepAt;
+    let ok = false;
+    if (open ? gap > MARKET_MS : needToday() && gap > 600000) {
+      sweepAt = Date.now();
+      ok = await loadQuotes();
+      if (ok) repaint(true);
+    } else if (open) {
+      ok = await loadQuotes(onScreen());
+      if (ok) repaint();
     }
-    if (open && hasRelay && (await loadQuotes(onScreen()))) repaint();
+    // 轉接失效時退回 GitHub 的盤中檔
+    if (open && !ok && Date.now() - liveAt > 60000) {
+      liveAt = Date.now();
+      if (await loadLive()) repaint(true);
+    }
   }
-  setTimeout(beat, 5000);
+  setTimeout(beat, SCREEN_MS);
 }
 
 async function refreshMain() {
   if (document.hidden || !D.key || Date.now() - D.main.at < 3 * 3600e3) return;
   const at = D.main.at;
+  sweepAt = 0;
   try { if ((await loadMain(D.key)).at !== at) route(); } catch { /* 離線時沿用手上的資料 */ }
 }
 

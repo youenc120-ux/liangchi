@@ -53,6 +53,7 @@ export class Field {
     c.addEventListener('pointerdown', (e) => {
       if (!this.items.length) return;
       c.setPointerCapture(e.pointerId);
+      this.held = true;
       const p = y(e);
       start = { y: p, last: p, moved: 0, hit: this.rowAt(p), t: e.timeStamp };
     });
@@ -82,6 +83,7 @@ export class Field {
         else this.aim(start.hit);
       }
       start = null;
+      this.held = false;
     };
     c.addEventListener('pointerup', end);
     c.addEventListener('pointercancel', end);

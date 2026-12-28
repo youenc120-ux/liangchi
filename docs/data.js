@@ -6,7 +6,7 @@ const repo = location.pathname.split('/')[1];
 const root = m ? `https://raw.githubusercontent.com/${m[1]}/${repo}` : null;
 const url = (branch, file) => (root ? `${root}/${branch}/${file}` : `dev/${file}`);
 
-export const D = { key: null, main: null, live: null, ai: null, by: new Map(), ranked: [] };
+export const D = { key: null, main: null, live: null, now: { day: '', time: '', q: {} }, ai: null, by: new Map(), ranked: [] };
 const buckets = new Map();
 
 async function get(branch, file) {
@@ -31,16 +31,21 @@ export async function loadMain(key) {
   return main;
 }
 
+// 報價有兩個來源：轉接的即時報價，以及 GitHub 的盤中檔。取比較新的那個，都沒有就用收盤價
 function applyLive() {
-  const live = D.live && D.main && D.live.day >= D.main.days.at(-1) ? D.live : null;
-  D.isLive = !!live && live.day > D.main.days.at(-1);
+  const last = D.main.days.at(-1);
+  const live = D.live && D.live.day > last ? D.live : null;
+  const now = D.now.day > last ? D.now : null;
+  D.isLive = !!(live || now);
+  D.liveDay = now?.day || live?.day || last;
+  D.quoteTime = now?.time || live?.time || '';
   for (const o of D.by.values()) {
-    const q = D.isLive && live.q[o.code];
+    const q = now?.q[o.code] || live?.q[o.code];
     o.price = q ? q[0] : o.close;
     o.pct = q ? q[1] : o.dayPct;
   }
   const c = D.main.index.c.filter(Boolean);
-  const q = D.isLive && live.q.t00;
+  const q = now?.q.t00 || live?.q.t00;
   D.index = q ? { v: q[0], pct: q[1] } : { v: c.at(-1), pct: (c.at(-1) / c.at(-2) - 1) * 100 };
 }
 
@@ -57,30 +62,44 @@ export async function loadLive() {
   }
 }
 
-// 秒級報價：只問目前畫面上的股票。沒有設定轉接網址時就用 GitHub 的盤中檔
-const RELAY = '';
-export const hasRelay = !!RELAY;
-export async function loadQuotes(codes) {
-  if (!RELAY || !codes.length) return false;
-  const q = ['tse_t00', ...codes.map((c) => `${D.by.get(c)?.otc ? 'otc' : 'tse'}_${c}`)].slice(0, 60);
-  try {
-    const { msgArray = [] } = await (await fetch(`${RELAY}?c=${q.join(',')}`)).json();
-    for (const m of msgArray) {
-      const prev = +m.y;
-      const bid = +(m.b || '').split('_')[0];
-      const ask = +(m.a || '').split('_')[0];
-      const price = +m.z || +m.pz || (bid && ask ? (bid + ask) / 2 : bid || ask);
-      if (!price || !prev) continue;
-      const pct = (price / prev - 1) * 100;
-      if (m.c === 't00') D.index = { v: price, pct };
-      else Object.assign(D.by.get(m.c) || {}, { price, pct });
-      if (m.d > D.main.days.at(-1)) D.isLive = true;
-      D.quoteTime = m.t;
-    }
-    return msgArray.length > 0;
-  } catch {
-    return false;
+// 即時報價，經 Cloudflare 轉接（relay-worker.js）
+const RELAY = 'https://quotes.youenc120.workers.dev';
+const PER_CALL = 60;
+const LANES = 3;
+
+async function ask(codes) {
+  const q = codes.map((c) => `${D.by.get(c)?.otc ? 'otc' : 'tse'}_${c}`);
+  const r = await fetch(`${RELAY}/?c=${q.join(',')}`, { signal: AbortSignal.timeout(8000) });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  let n = 0;
+  for (const m of (await r.json()).msgArray || []) {
+    const prev = +m.y;
+    const bid = +(m.b || '').split('_')[0];
+    const deal = +m.z || +m.pz;
+    // 還沒有成交就不顯示，免得把委託價當成股價；漲跌停鎖死時只剩單邊委託，仍以成交價為準
+    const price = deal || (D.now.q[m.c] ? 0 : bid && +m.v ? bid : 0);
+    if (!price || !prev || !/^\d{8}$/.test(m.d)) continue;
+    if (m.d > D.now.day) D.now = { day: m.d, time: '', q: {} };
+    if (m.d < D.now.day) continue;
+    D.now.q[m.c] = [price, (price / prev - 1) * 100];
+    if (m.c === 't00') D.now.time = m.t;
+    n++;
   }
+  return n;
+}
+
+// 不給代號就更新整個市場
+export async function loadQuotes(codes) {
+  if (!D.main) return false;
+  const list = ['t00', ...(codes || [...D.by.values()].filter((x) => x.rank || x.lots >= 300).map((x) => x.code))];
+  const parts = [];
+  for (let i = 0; i < list.length; i += PER_CALL) parts.push(list.slice(i, i + PER_CALL));
+  let n = 0;
+  await Promise.all(Array.from({ length: Math.min(LANES, parts.length) }, async () => {
+    while (parts.length) n += await ask(parts.shift()).catch(() => 0);
+  }));
+  if (n) applyLive();
+  return n > 0 && D.isLive;
 }
 
 // AI 判讀是另外排程產生的，沒有也不影響其他功能
@@ -103,7 +122,14 @@ export async function detail(code) {
 export function marketOpen() {
   const t = new Date(Date.now() + 8 * 3600e3);
   const h = t.getUTCHours() + t.getUTCMinutes() / 60;
-  return t.getUTCDay() % 6 > 0 && h >= 9 && h <= 14;
+  return t.getUTCDay() % 6 > 0 && h >= 9 && h < 13.6;
+}
+
+// 今天的收盤更新可能晚到，所以收盤後仍要拿得到今天的收盤價
+export function needToday() {
+  const t = new Date(Date.now() + 8 * 3600e3);
+  const ymd = t.toISOString().slice(0, 10).replace(/-/g, '');
+  return t.getUTCDay() % 6 > 0 && t.getUTCHours() >= 9 && D.main.days.at(-1) < ymd;
 }
 
 // 出場參考價：跌破季線，或從買進後高點回落超過 3.5 倍日均波動，取較高者
